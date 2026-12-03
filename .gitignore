@@ -1,0 +1,9 @@
+.build/
+.swiftpm/
+ServerMonitor.app/
+build/
+.DS_Store
+servers.json
+servers.local.json
+config/servers.json
+*.local.json
