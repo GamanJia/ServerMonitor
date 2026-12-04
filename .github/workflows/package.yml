@@ -1,0 +1,114 @@
+name: Build release packages
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/package.yml"
+      - "build_app.sh"
+      - "LICENSE"
+      - "Package.swift"
+      - "Sources/**"
+      - "Tests/**"
+      - "windows/**"
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows x64 installer
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: "10.0.x"
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          choco install nsis --version=3.12.0 --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { throw 'Could not install NSIS' }
+          $compiler = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          python windows/installer/build-package.py --output-dir dist --makensis $compiler
+      - name: Install, launch, and uninstall
+        shell: pwsh
+        run: |
+          $installers = @(Get-ChildItem dist -Filter '*-Windows-x64-Setup.exe')
+          if ($installers.Count -ne 1) { throw 'Expected exactly one Windows installer' }
+          $installer = $installers[0]
+          $installation = Join-Path $env:LOCALAPPDATA 'Programs\ServerMonitor'
+          $app = Join-Path $installation 'ServerMonitor.exe'
+          $uninstall = Join-Path $installation 'Uninstall.exe'
+          $registration = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ServerMonitor'
+          $setup = Start-Process $installer.FullName -ArgumentList '/S' -Wait -PassThru
+          if ($setup.ExitCode -ne 0 -or !(Test-Path $app) -or !(Test-Path $registration)) {
+            throw "Silent user installation failed with exit code $($setup.ExitCode)"
+          }
+          $expectedVersion = $installer.Name -replace '^ServerMonitor-v([0-9.]+)-Windows-x64-Setup\.exe$', '$1'
+          if ((Get-ItemProperty $registration).DisplayVersion -ne $expectedVersion) {
+            throw 'The installed version does not match the installer filename'
+          }
+          $smoke = Start-Process $app -ArgumentList '--smoke-test' -PassThru
+          if (!$smoke.WaitForExit(20000)) {
+            Stop-Process -Id $smoke.Id -Force
+            throw 'The installed app did not exit after its startup smoke test'
+          }
+          if ($smoke.ExitCode -ne 0) {
+            throw "The installed app failed its startup smoke test with exit code $($smoke.ExitCode)"
+          }
+          $cleanup = Start-Process $uninstall -ArgumentList '/S' -Wait -PassThru
+          if ($cleanup.ExitCode -ne 0 -or (Test-Path $app) -or (Test-Path $registration)) {
+            throw 'Silent uninstall did not remove the app and its registration'
+          }
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: windows-x64-installer
+          path: dist/ServerMonitor-v*-Windows-x64-Setup.exe
+          if-no-files-found: error
+          compression-level: 0
+
+  macos:
+    name: macOS ${{ matrix.arch }} app
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+            asset_arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+            asset_arch: x64
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Test and package ServerMonitor
+        shell: bash
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+          ASSET_ARCH: ${{ matrix.asset_arch }}
+        run: |
+          test "$(uname -m)" = "$EXPECTED_ARCH"
+          swift test
+          ./build_app.sh
+          test "$(lipo -archs ServerMonitor.app/Contents/MacOS/ServerMonitor)" = "$EXPECTED_ARCH"
+          codesign --verify --deep --strict ServerMonitor.app
+          version="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' ServerMonitor.app/Contents/Info.plist)"
+          mkdir dist
+          archive="dist/ServerMonitor-v${version}-macOS-${ASSET_ARCH}.zip"
+          ditto -c -k --sequesterRsrc --keepParent ServerMonitor.app "$archive"
+          unzip -tq "$archive"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: macos-${{ matrix.asset_arch }}-app
+          path: dist/ServerMonitor-v*-macOS-${{ matrix.asset_arch }}.zip
+          if-no-files-found: error
+          compression-level: 0

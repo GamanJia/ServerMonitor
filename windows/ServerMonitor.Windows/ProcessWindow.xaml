@@ -1,0 +1,107 @@
+<Window x:Class="ServerMonitor.Windows.ProcessWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="服务器进程" Width="1000" Height="680" MinWidth="790" MinHeight="535" ShowInTaskbar="False"
+        Style="{StaticResource {x:Type Window}}" WindowStartupLocation="CenterOwner">
+    <Grid Margin="17">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <DockPanel LastChildFill="True" Margin="0,0,0,11">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <CheckBox x:Name="AutoRefresh" Content="每 10 秒刷新" Checked="AutoRefreshChanged" Unchecked="AutoRefreshChanged"
+                          VerticalAlignment="Center" Margin="0,0,10,0" />
+                <Button x:Name="RefreshButton" Content="刷新" Click="RefreshClicked" />
+                <Button Content="关闭" IsCancel="True" Margin="7,0,0,0" />
+            </StackPanel>
+            <StackPanel>
+                <TextBlock x:Name="TitleText" Style="{StaticResource PageTitle}" TextTrimming="CharacterEllipsis" />
+                <TextBlock x:Name="EndpointText" Style="{StaticResource Muted}" TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+        </DockPanel>
+
+        <Border Grid.Row="1" Style="{StaticResource Panel}" Padding="9" Margin="0,0,0,9">
+            <DockPanel LastChildFill="False">
+                <TextBlock Text="搜索" VerticalAlignment="Center" Margin="0,0,7,0" />
+                <TextBox x:Name="SearchBox" Width="245" AutomationProperties.Name="搜索进程、任务、用户或 PID"
+                         ToolTip="搜索进程名、任务、用户或 PID" TextChanged="SearchChanged" />
+                <TextBlock Text="用户" VerticalAlignment="Center" Margin="14,0,7,0" />
+                <ComboBox x:Name="UserPicker" Width="160" DisplayMemberPath="Label" SelectedValuePath="Username"
+                          AutomationProperties.Name="筛选用户" SelectionChanged="UserChanged" />
+                <Button x:Name="GpuScopeButton" Margin="10,0,0,0" Click="ClearGpuScopeClicked"
+                        ToolTip="清除 GPU 筛选，保留用户筛选" />
+            </DockPanel>
+        </Border>
+        <TextBlock x:Name="StatusText" Grid.Row="2" Foreground="{StaticResource ErrorBrush}" TextWrapping="Wrap"
+                   AutomationProperties.LiveSetting="Polite" Visibility="Collapsed" Margin="1,0,0,7" />
+
+        <Expander x:Name="SummarySection" Grid.Row="3" Header="按用户汇总" IsExpanded="True"
+                  Margin="0,0,0,10" Visibility="Collapsed">
+            <StackPanel>
+                <TextBlock Text="选择用户筛选进程。RSS 合计可能重复计入共享内存。" Style="{StaticResource Muted}" Margin="2,3,0,4" />
+                <DataGrid x:Name="SummaryGrid" Height="130" SelectionChanged="SummarySelectionChanged"
+                          AutomationProperties.Name="用户资源汇总">
+                    <DataGrid.Columns>
+                        <DataGridTemplateColumn Header="用户" Width="*" MinWidth="125" SortMemberPath="User">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <Button Content="{Binding User}" ToolTip="筛选该用户的进程" Click="SummaryUserClicked"
+                                            Style="{StaticResource LinkButton}" />
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+                        <DataGridTextColumn Header="进程数" Binding="{Binding ProcessCount}" Width="100" />
+                        <DataGridTextColumn Header="CPU 合计" Binding="{Binding CpuLabel}" SortMemberPath="CpuPercent" Width="145" />
+                        <DataGridTextColumn Header="RSS 合计" Binding="{Binding RssLabel}" SortMemberPath="ResidentMemoryBytes" Width="145" />
+                        <DataGridTextColumn Header="显存合计" Binding="{Binding GpuLabel}" SortMemberPath="GpuMemoryBytes" Width="160" />
+                    </DataGrid.Columns>
+                </DataGrid>
+            </StackPanel>
+        </Expander>
+
+        <Grid Grid.Row="4">
+            <DataGrid x:Name="ProcessesGrid" SelectionChanged="ProcessSelectionChanged" AutomationProperties.Name="服务器进程"
+                      EnableRowVirtualization="True" EnableColumnVirtualization="True" Visibility="Collapsed">
+                <DataGrid.Columns>
+                    <DataGridTemplateColumn Header="进程" Width="*" MinWidth="125" SortMemberPath="Name">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <Button Click="ProcessNameClicked" Style="{StaticResource LinkButton}" ToolTip="{Binding Name}">
+                                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                                </Button>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+                    <DataGridTextColumn Header="用户" Binding="{Binding User}" Width="*" MinWidth="94" />
+                    <DataGridTextColumn Header="PID" Binding="{Binding Pid}" Width="68" />
+                    <DataGridTextColumn Header="CPU" Binding="{Binding CpuLabel}" SortMemberPath="CpuPercent" Width="76" />
+                    <DataGridTextColumn Header="内存 RSS" Binding="{Binding RssLabel}" SortMemberPath="ResidentMemoryBytes" Width="93" />
+                    <DataGridTextColumn Header="内存占比" Binding="{Binding MemoryLabel}" SortMemberPath="MemoryPercent" Width="83" />
+                    <DataGridTextColumn Header="GPU 显存" Binding="{Binding GpuLabel}" SortMemberPath="GpuMemoryBytes" Width="142" />
+                </DataGrid.Columns>
+            </DataGrid>
+            <Border x:Name="EmptyPanel" Style="{StaticResource Panel}">
+                <TextBlock x:Name="EmptyText" Text="正在读取进程…" HorizontalAlignment="Center" VerticalAlignment="Center"
+                           Style="{StaticResource Muted}" />
+            </Border>
+        </Grid>
+        <Border x:Name="InspectorPanel" Grid.Row="5" Style="{StaticResource Panel}" Margin="0,8,0,0" Padding="10"
+                Visibility="Collapsed" AutomationProperties.Name="进程详情">
+            <StackPanel>
+                <DockPanel LastChildFill="True">
+                    <Button DockPanel.Dock="Right" Content="收起详情" Click="CloseInspectorClicked" Style="{StaticResource LinkButton}" />
+                    <TextBlock x:Name="InspectorTitle" Style="{StaticResource SectionTitle}" TextTrimming="CharacterEllipsis" />
+                </DockPanel>
+                <TextBlock x:Name="InspectorInfo" TextWrapping="Wrap" Margin="0,4,0,0" />
+                <TextBlock x:Name="InspectorGpu" TextWrapping="Wrap" Style="{StaticResource Muted}" Margin="0,4,0,0" />
+            </StackPanel>
+        </Border>
+        <TextBlock x:Name="FooterText" Grid.Row="6" Style="{StaticResource Muted}" Margin="1,8,0,0" TextWrapping="Wrap" />
+    </Grid>
+</Window>

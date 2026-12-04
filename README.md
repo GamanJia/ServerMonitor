@@ -1,12 +1,24 @@
 # ServerMonitor
 
-一款专为 **macOS** 打造的原生、超低功耗远程 Linux/GPU 服务器可视化监控工具（纯 Swift + SwiftUI + AppKit，**零 Electron、零浏览器常驻、零第三方依赖、无需在远程服务器部署任何 Agent**）。
+ServerMonitor 是一款通过 SSH 监控远程 **Linux / NVIDIA GPU 服务器**的桌面应用，支持 **macOS** 和 **Windows**。两端均可查看服务器资源和进程，无需在服务器上部署 Agent。
 
-同时提供 **桌面可视化大屏** 与 **顶部菜单栏速览**，实测同时监控 3 台多卡 GPU 服务器（11 张 GPU）时，稳态 CPU 占用 **0.0%**，物理内存约 **60 MB**，应用本体仅 **2.5 MB**。
+macOS 版采用 Swift、SwiftUI 和 AppKit，提供桌面面板和菜单栏速览。Windows 版采用 .NET 和 WPF，安装程序包含所需运行时。
 
 ---
 
-## 快速开始（30 秒上手）
+## 下载与安装
+
+从 [GitHub Releases](https://github.com/GamanJia/ServerMonitor/releases/latest) 下载对应文件。
+
+| 系统 | 下载文件 | 安装 |
+| --- | --- | --- |
+| Windows x64 | `ServerMonitor-v1.2.0-Windows-x64-Setup.exe` | 双击安装，随后从开始菜单打开 ServerMonitor |
+| macOS 14+ · Apple Silicon | `ServerMonitor-v1.2.0-macOS-arm64.zip` | 解压后将 `ServerMonitor.app` 拖到「应用程序」 |
+| macOS 14+ · Intel | `ServerMonitor-v1.2.0-macOS-x64.zip` | 解压后将 `ServerMonitor.app` 拖到「应用程序」 |
+
+Windows 安装到当前用户，无需管理员权限或另行安装 .NET。打开桌面应用后添加 Linux 服务器的 SSH 连接即可。
+
+## macOS 源码安装与配置
 
 ### 环境要求
 - macOS 14 (Sonoma) 及以上（支持 Apple Silicon 与 Intel）
@@ -39,22 +51,27 @@ cd ServerMonitor
 - **GPU 全维度监控**：
   - 自动识别多卡 / 异构显卡（A40 / L40 / L40S / A100 / RTX A6000 / 4090 等）。
   - 自动标注**空闲 GPU**（显存 `<10%` 且算力 `<15%` 高亮绿标），一眼挑卡跑实验。
-  - 显示每张卡的算力利用率、显存已用/总量/**剩余**、温度、功耗与历史曲线。
-  - 实时列出每张卡上的**占用用户、虚拟环境/进程名、显存占用**（悬停显示 PID 与完整命令路径）。
+  - 显示每张卡的算力利用率、显存已用/总量/**剩余**、温度和功耗，macOS 另有历史曲线。
+  - 列出占用每张卡的用户、进程名和显存，支持从 GPU 卡片跳转到该卡的进程列表。
 - **CPU 与内存监控**：
   - 基于 `/proc/stat` 差值精确计算 CPU 利用率，展示核心数、1/5/15 分钟负载与趋势曲线。
   - 基于 Linux `MemAvailable` 展示真实可用内存、已用占比、Swap 使用量与历史曲线。
+- **进程查看**：点击服务器卡片上的「进程」，查看用户、PID、进程名及资源占用。支持搜索、按用户筛选和按列排序。
+  - 用户汇总可按进程数、CPU、RSS 或显存排序。点击用户名可筛选下方的进程列表。RSS 合计可能重复计入共享内存。
+  - 选中一条进程可查看状态、运行时长、可识别的任务名及各卡显存。从 GPU 卡片点击「查看进程」，直接筛选该卡的计算进程。
+  - CPU `100%` 表示占满一个逻辑核心。内存显示常驻内存（RSS）及占比。有 NVIDIA 计算进程数据时，同时显示进程显存占用。
+  - 支持手动刷新，也可在进程窗口内开启每 10 秒自动刷新。
 - **硬盘剩余空间与告警**：
   - 醒目突出每个存储分区的**剩余容量**与使用率，自动高亮 `≥80%` 预警与 `≥90%` 严重不足告警。
   - 自动过滤 `tmpfs`/`overlay`/`efivarfs` 与 `/boot/efi` 等噪声挂载点（支持界面一键勾选查看）。
-- **菜单栏速览 + 桌面大屏 + 字号自由切换**：
+- **macOS 菜单栏速览与字号切换**：
   - 顶部菜单栏实时显示空闲 GPU 数量（如 `2/11空`），点击弹窗一眼看全集群各卡状态与硬盘告警。
   - 顶栏支持一键切换 **字号（紧凑 / 舒适 / 超大）**，也支持 `⌘+` / `⌘-` 缩放。
   - 每个节点支持一键复制 SSH 登录命令、单独刷新、暂停/启用监控。
 
 ---
 
-## 为什么超低资源、低功耗？
+## macOS 采集与节能
 
 1. **单节点单持久 SSH 长连接**：每台服务器仅维护 1 条轻量 `ssh -T -o Compression=no` 管道，远程侧阻塞在 POSIX `read`（空闲时 0% 远程 CPU），每次采样仅写入 5 字节指令，**零重复 SSH 握手、零高频本地 `fork/exec`**。
 2. **后台自动节能**：关闭主窗口（`⌘W`）不会退出，而是隐藏 Dock 图标静默驻留菜单栏，自动降频至 `60s` 采样（勾选顶栏「**隐藏暂停**」后后台完全 `0` 唤醒）；点击菜单栏或重新打开主面板时立即触发一次刷新（~200ms 返回）。
@@ -63,7 +80,7 @@ cd ServerMonitor
 
 ---
 
-## 命令行快速模式（无界面）
+## macOS 命令行快速模式
 
 适合脚本检查或终端快速看一眼当前集群资源：
 
@@ -77,7 +94,7 @@ cd ServerMonitor
 
 ---
 
-## 快捷键
+## macOS 快捷键
 
 | 快捷键 | 功能 |
 |---|---|
@@ -91,8 +108,8 @@ cd ServerMonitor
 
 ## 安全与隐私
 
-- 服务器配置文件存储在本地私有目录 `~/Library/Application Support/ServerMonitor/servers.json`，权限自动锁定为 `0600`（仅当前用户可读）。
-- 密码认证通过 `SSH_ASKPASS` + 临时无密钥脚本 + 子进程环境变量注入，密码绝不写入命令参数、日志或临时文件。
+- macOS 的服务器配置存储在 `~/Library/Application Support/ServerMonitor/servers.json`，文件权限为 `0600`。密码通过 `SSH_ASKPASS` 交给 SSH 子进程。
+- Windows 将配置保存在当前用户目录，存储的密码使用 Windows DPAPI 加密。连接过的服务器会校验已记录的 SSH 主机密钥。
 - 无需 root 权限，无需在远程服务器开放额外端口或运行常驻守护进程。
 
 ## 开发与测试
@@ -104,6 +121,8 @@ swift test
 # 仅编译打包到当前目录 ./ServerMonitor.app
 ./build_app.sh
 ```
+
+Windows 项目位于 `windows/ServerMonitor.Windows`。GitHub Actions 构建自包含的 x64 应用并生成安装包，同时执行安装、启动和卸载验证。
 
 ## License
 

@@ -7,3 +7,7 @@ servers.json
 servers.local.json
 config/servers.json
 *.local.json
+windows/**/bin/
+windows/**/obj/
+windows/**/.vs/
+*.csproj.user

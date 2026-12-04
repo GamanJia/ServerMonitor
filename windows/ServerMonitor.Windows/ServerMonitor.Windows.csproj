@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>ServerMonitor</AssemblyName>
+    <RootNamespace>ServerMonitor.Windows</RootNamespace>
+    <ApplicationIcon>Assets/ServerMonitor.ico</ApplicationIcon>
+    <Version>1.2.0</Version>
+    <Description>Remote Linux server and process monitor</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="SSH.NET" Version="2026.0.1" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.0" />
+    <Resource Include="Assets/ServerMonitor.ico" />
+    <EmbeddedResource Include="../../Sources/ServerMonitorCore/Services/SSHWorker.swift" LogicalName="SSHWorker.swift" />
+    <EmbeddedResource Include="../../Sources/ServerMonitorCore/Services/ProcessProbe.swift" LogicalName="ProcessProbe.swift" />
+  </ItemGroup>
+</Project>
