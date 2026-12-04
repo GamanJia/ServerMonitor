@@ -59,9 +59,9 @@ FunctionEnd
 Section
   SetShellVarContext current
   SetOutPath "$INSTDIR"
-  File "${PUBLISH_DIR}/ServerMonitor.exe"
-  File "${PUBLISH_DIR}/LICENSE.txt"
-  File "${PUBLISH_DIR}/THIRD-PARTY-NOTICES.txt"
+  File "${APP_EXE}"
+  File "${LICENSE_FILE}"
+  File "${NOTICE_FILE}"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortCut "$SMPROGRAMS\ServerMonitor.lnk" "$INSTDIR\ServerMonitor.exe"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "ServerMonitor"

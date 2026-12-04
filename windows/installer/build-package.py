@@ -18,6 +18,10 @@ NOTICE_NAMES = {
     "license", "license.md", "license.txt", "notice", "notice.txt",
     "third-party-notices.txt", "thirdpartynotices.txt",
 }
+WINDOWS_RUNTIMES = {
+    "microsoft.netcore.app.runtime.win-x64",
+    "microsoft.windowsdesktop.app.runtime.win-x64",
+}
 
 
 def project_version():
@@ -36,17 +40,18 @@ def resolved_packages(assets):
     packages = {key for key, item in assets["libraries"].items() if item["type"] == "package"}
     for framework in assets["project"]["frameworks"].values():
         for item in framework.get("downloadDependencies", []):
-            version = item["version"].strip("[]").split(",", 1)[0].strip()
-            packages.add(f"{item['name']}/{version}")
+            if item["name"].lower() in WINDOWS_RUNTIMES:
+                version = item["version"].strip("[]").split(",", 1)[0].strip()
+                packages.add(f"{item['name']}/{version}")
     return packages
 
 
 def write_package_notices(output):
     assets_path = PROJECT.parent / "obj/project.assets.json"
     assets = json.loads(assets_path.read_text(encoding="utf-8-sig"))
-    runtime_notice = False
+    found_runtimes = set()
     notices = ["Third-party license notices for ServerMonitor for Windows"]
-    seen_texts = set()
+    seen_texts = {}
     for package in sorted(resolved_packages(assets), key=str.lower):
         for folder in assets["packageFolders"]:
             directory = Path(folder) / package.lower()
@@ -70,16 +75,22 @@ def write_package_notices(output):
                 elif not files:
                     notices.append(f"{package}\nLicense declared by package: {license_entry.text}")
 
-        if package.lower().startswith("microsoft.netcore.app.runtime.win-x64/") and files:
-            runtime_notice = True
+        package_name = package.split("/", 1)[0].lower()
+        if package_name in WINDOWS_RUNTIMES and files:
+            found_runtimes.add(package_name)
         for path in sorted(files):
             contents = path.read_text(encoding="utf-8-sig", errors="replace").strip()
-            if contents and contents not in seen_texts:
-                notices.append(f"{package} ({path.name})\n{contents}")
-                seen_texts.add(contents)
+            if not contents:
+                continue
+            heading = f"{package} ({path.name})"
+            if contents in seen_texts:
+                notices.append(f"{heading}\nSame notice text as {seen_texts[contents]}.")
+            else:
+                notices.append(f"{heading}\n{contents}")
+                seen_texts[contents] = heading
 
-    if not runtime_notice:
-        raise SystemExit("The restored .NET Windows runtime did not provide license notices")
+    if missing := WINDOWS_RUNTIMES - found_runtimes:
+        raise SystemExit("Could not find .NET license notices for " + ", ".join(sorted(missing)))
     output.write_text("\n\n".join(notices) + "\n", encoding="utf-8")
 
 
@@ -105,11 +116,14 @@ def package(output, compiler):
         if not executable.is_file() or any(path != executable for path in publish.iterdir()):
             raise SystemExit("Expected the Windows publish output to contain only ServerMonitor.exe")
 
-        shutil.copyfile(ROOT / "LICENSE", publish / "LICENSE.txt")
-        write_package_notices(publish / "THIRD-PARTY-NOTICES.txt")
+        license_path = publish / "LICENSE.txt"
+        notice_path = publish / "THIRD-PARTY-NOTICES.txt"
+        shutil.copyfile(ROOT / "LICENSE", license_path)
+        write_package_notices(notice_path)
         command = [
-            compiler, f"{switches}DVERSION={version}", f"{switches}DPUBLISH_DIR={publish}",
-            f"{switches}DINSTALLER_PATH={target}",
+            compiler, f"{switches}INPUTCHARSET", "UTF8", f"{switches}DVERSION={version}",
+            f"{switches}DAPP_EXE={executable}", f"{switches}DLICENSE_FILE={license_path}",
+            f"{switches}DNOTICE_FILE={notice_path}", f"{switches}DINSTALLER_PATH={target}",
         ]
         icon = PROJECT.parent / "Assets/ServerMonitor.ico"
         if icon.is_file():
