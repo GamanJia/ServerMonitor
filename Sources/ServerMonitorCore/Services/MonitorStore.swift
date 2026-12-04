@@ -63,6 +63,18 @@ public struct DiskAlertItem: Identifiable, Sendable {
     public let disk: DiskMetrics
 }
 
+private enum ProcessRequestError: LocalizedError {
+    case monitoringPaused
+    case serverUnavailable
+
+    var errorDescription: String? {
+        switch self {
+        case .monitoringPaused: return "监控已暂停。恢复监控后再刷新进程列表。"
+        case .serverUnavailable: return "此服务器已停用或已移除。"
+        }
+    }
+}
+
 @MainActor
 public final class MonitorStore: ObservableObject {
     @Published public private(set) var servers: [ServerRuntimeState] = []
@@ -353,6 +365,22 @@ public final class MonitorStore: ObservableObject {
 
     public func refreshServer(id: String) {
         workers[id]?.poll(forceReconnect: true)
+    }
+
+    public func fetchProcesses(serverID: String) async throws -> ProcessSnapshot {
+        try Task.checkCancellation()
+        guard !isPaused, !isSystemAsleep else {
+            throw ProcessRequestError.monitoringPaused
+        }
+        guard servers.contains(where: { $0.id == serverID && $0.config.enabled }),
+              let worker = workers[serverID] else {
+            throw ProcessRequestError.serverUnavailable
+        }
+        return try await withCheckedThrowingContinuation { continuation in
+            worker.fetchProcesses { result in
+                continuation.resume(with: result)
+            }
+        }
     }
 
     private func triggerPollAll(forceReconnect: Bool) {

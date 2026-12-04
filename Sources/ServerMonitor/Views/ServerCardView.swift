@@ -7,6 +7,7 @@ struct ServerCardView: View {
     let showSystemDisks: Bool
     let fontScale: CGFloat
     let onRefresh: () -> Void
+    let onViewProcesses: (Int?) -> Void
     let onEdit: () -> Void
     let onToggleEnabled: () -> Void
 
@@ -114,6 +115,16 @@ struct ServerCardView: View {
             }
 
             HStack(spacing: 6) {
+                Button {
+                    onViewProcesses(nil)
+                } label: {
+                    Label("进程", systemImage: "list.bullet.rectangle")
+                        .font(.system(size: fs(13)))
+                }
+                .buttonStyle(.bordered)
+                .disabled(!state.config.enabled)
+                .help("查看这台服务器的进程与资源占用")
+
                 Button {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(state.config.sshCommandHint, forType: .string)
@@ -408,18 +419,30 @@ struct ServerCardView: View {
                         }
                         .help("用户: \(proc.user) | PID: \(proc.pid) | 显存: \(Int(proc.usedMemoryMiB)) MiB\n命令: \(proc.fullCommand)")
                     }
-                    if gpu.processes.count > 3 {
-                        Text("+\(gpu.processes.count - 3) 个其他进程")
-                            .font(.system(size: fs(12)))
-                            .foregroundStyle(.secondary)
-                    }
                 }
                 .padding(.top, 2)
-            } else {
-                Text("无计算进程")
-                    .font(.system(size: fs(12.5)))
-                    .foregroundStyle(.secondary)
             }
+
+            HStack(spacing: 8) {
+                if gpu.processes.isEmpty {
+                    Text("无计算进程")
+                        .foregroundStyle(.secondary)
+                } else if gpu.processes.count > 3 {
+                    Text("+\(gpu.processes.count - 3) 个其他进程")
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button {
+                    onViewProcesses(gpu.index)
+                } label: {
+                    Label("查看进程", systemImage: "list.bullet.rectangle")
+                }
+                .buttonStyle(.borderless)
+                .disabled(!state.config.enabled)
+                .accessibilityLabel("查看 GPU #\(gpu.index) 的进程")
+                .help("查看这张 GPU 的计算进程与显存占用")
+            }
+            .font(.system(size: fs(12.5)))
         }
         .padding(12)
         .background(

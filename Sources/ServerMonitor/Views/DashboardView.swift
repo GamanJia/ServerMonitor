@@ -4,6 +4,7 @@ import SwiftUI
 struct DashboardView: View {
     @ObservedObject var store: MonitorStore
     @State private var editingServer: ServerConfig?
+    @State private var processTarget: ProcessTarget?
     @State private var isAddingServer = false
     @State private var filterMode: FilterMode = .all
     @State private var importMessage: String?
@@ -13,6 +14,13 @@ struct DashboardView: View {
         case freeGPU = "有空闲 GPU"
         case diskAlert = "硬盘告警"
         var id: String { rawValue }
+    }
+
+    private struct ProcessTarget: Identifiable {
+        let id: String
+        let name: String
+        let host: String
+        let gpuIndex: Int?
     }
 
     private var scale: CGFloat {
@@ -53,6 +61,14 @@ struct DashboardView: View {
                                     showSystemDisks: store.showSystemDisks,
                                     fontScale: scale,
                                     onRefresh: { store.refreshServer(id: state.id) },
+                                    onViewProcesses: { gpuIndex in
+                                        processTarget = ProcessTarget(
+                                            id: state.id,
+                                            name: state.config.name,
+                                            host: state.config.host,
+                                            gpuIndex: gpuIndex
+                                        )
+                                    },
                                     onEdit: { editingServer = state.config },
                                     onToggleEnabled: { store.toggleServerEnabled(id: state.id) }
                                 )
@@ -75,6 +91,14 @@ struct DashboardView: View {
                 mode: .edit(config),
                 onSave: { updated in store.updateServer(updated) },
                 onDelete: { store.deleteServer(id: config.id) }
+            )
+        }
+        .sheet(item: $processTarget) { target in
+            ProcessListSheet(
+                serverName: target.name,
+                host: target.host,
+                initialGPUIndex: target.gpuIndex,
+                load: { try await store.fetchProcesses(serverID: target.id) }
             )
         }
     }

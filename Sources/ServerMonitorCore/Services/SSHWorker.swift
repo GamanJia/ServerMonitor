@@ -58,6 +58,10 @@ public final class SSHWorker: @unchecked Sendable {
 sh -c '
 while IFS= read -r cmd; do
   [ "$cmd" = "quit" ] && exit 0
+  if [ "$cmd" = "processes" ]; then
+    \#(ProcessProbe.script.replacingOccurrences(of: "'", with: "'\\''"))
+    continue
+  fi
   printf "<<<SM_BEGIN>>>\n"
   printf "HOST:%s\n" "$(hostname 2>/dev/null || echo unknown)"
   if [ "$cmd" = "init" ]; then
@@ -94,6 +98,17 @@ done
 '
 """#
 
+    private enum Command: String {
+        case initialize = "init"
+        case poll
+        case processes
+    }
+
+    private struct ProcessRequest {
+        let id = UUID()
+        var completions: [@Sendable (Result<ProcessSnapshot, Error>) -> Void]
+    }
+
     private let stateQueue: DispatchQueue
     private let stdoutQueue: DispatchQueue
     private let stderrQueue: DispatchQueue
@@ -107,6 +122,8 @@ done
     private var isStopped = false
     private var isSuspended = false
     private var inFlightStartedAt: Date?
+    private var inFlightCommand: Command?
+    private var processRequest: ProcessRequest?
     private var previousCPU: CPUJiffies?
     private var stderrBuffer = ""
     private var reconnectAttempts = 0
@@ -134,7 +151,7 @@ done
                 self.config.identityFile != newConfig.identityFile
             self.config = newConfig
             if !newConfig.enabled {
-                self.teardownLocked(sendQuit: true)
+                self.teardownLocked(sendQuit: true, processError: .paused)
                 self.emitStatus(.paused, error: nil)
             } else if changedConnection {
                 self.reconnectAttempts = 0
@@ -168,21 +185,55 @@ done
                 if let started = self.inFlightStartedAt {
                     let elapsed = Date().timeIntervalSince(started)
                     if elapsed > 15.0 {
-                        self.teardownLocked(sendQuit: false)
+                        self.teardownLocked(sendQuit: false, processError: .timedOut)
                         self.scheduleBackoffLocked(reason: "连接超时，正在重试")
                         if forceReconnect {
-                            self.connectAndTriggerLocked(command: "init")
+                            self.connectAndTriggerLocked(command: .initialize)
                         }
                     }
                     return
                 }
-                self.sendCommandLocked("poll")
+                self.sendCommandLocked(.poll)
             } else {
                 let now = Date()
                 if !forceReconnect && now < self.backoffUntil {
                     return
                 }
-                self.connectAndTriggerLocked(command: "init")
+                self.connectAndTriggerLocked(command: .initialize)
+            }
+        }
+    }
+
+    /// Samples the process list only when requested, using the same SSH session as the dashboard.
+    func fetchProcesses(completion: @escaping @Sendable (Result<ProcessSnapshot, Error>) -> Void) {
+        stateQueue.async { [self] in
+            guard !isStopped else {
+                completion(.failure(ProcessProbeError.connectionClosed))
+                return
+            }
+            guard config.enabled, !isSuspended else {
+                completion(.failure(ProcessProbeError.paused))
+                return
+            }
+            if processRequest != nil {
+                processRequest?.completions.append(completion)
+                return
+            }
+
+            let request = ProcessRequest(completions: [completion])
+            processRequest = request
+            stateQueue.asyncAfter(deadline: .now() + 15) { [weak self, id = request.id] in
+                guard let self, self.processRequest?.id == id else { return }
+                self.teardownLocked(sendQuit: false, processError: .timedOut)
+                self.scheduleBackoffLocked(reason: "连接超时，正在重试")
+            }
+
+            if process?.isRunning == true {
+                if inFlightCommand == nil {
+                    sendCommandLocked(.processes)
+                }
+            } else {
+                connectAndTriggerLocked(command: .processes)
             }
         }
     }
@@ -192,7 +243,7 @@ done
         stateQueue.async { [weak self] in
             guard let self else { return }
             self.isSuspended = true
-            self.teardownLocked(sendQuit: true)
+            self.teardownLocked(sendQuit: true, processError: .paused)
             if markPaused {
                 self.emitStatus(.paused, error: nil)
             }
@@ -250,8 +301,8 @@ done
 
     // MARK: - Internal (stateQueue only)
 
-    private func connectAndTriggerLocked(command: String) {
-        teardownLocked(sendQuit: false)
+    private func connectAndTriggerLocked(command: Command) {
+        teardownLocked(sendQuit: false, processError: nil)
         sessionGeneration &+= 1
         let gen = sessionGeneration
         stderrBuffer = ""
@@ -317,11 +368,14 @@ done
                 self.stdoutPipe = nil
                 self.stderrPipe = nil
                 self.inFlightStartedAt = nil
+                self.inFlightCommand = nil
 
                 if self.isStopped || self.isSuspended || !self.config.enabled {
+                    self.finishProcessRequestLocked(.failure(ProcessProbeError.connectionClosed))
                     return
                 }
                 let reason = self.cleanErrorMessage(from: self.stderrBuffer, status: terminatedProc.terminationStatus)
+                self.finishProcessRequestLocked(.failure(ProcessProbeError.transport(reason)))
                 self.scheduleBackoffLocked(reason: reason)
             }
         }
@@ -333,7 +387,9 @@ done
             self.stdinPipe = nil
             self.stdoutPipe = nil
             self.stderrPipe = nil
-            scheduleBackoffLocked(reason: "启动 SSH 失败: \(error.localizedDescription)")
+            let reason = "启动 SSH 失败: \(error.localizedDescription)"
+            finishProcessRequestLocked(.failure(ProcessProbeError.transport(reason)))
+            scheduleBackoffLocked(reason: reason)
             return
         }
 
@@ -342,15 +398,17 @@ done
         sendCommandLocked(command)
     }
 
-    private func sendCommandLocked(_ command: String) {
+    private func sendCommandLocked(_ command: Command) {
         guard let inHandle = stdinPipe?.fileHandleForWriting else { return }
-        let payload = Data("\(command)\n".utf8)
+        let payload = Data("\(command.rawValue)\n".utf8)
         inFlightStartedAt = Date()
+        inFlightCommand = command
         do {
             try inHandle.write(contentsOf: payload)
         } catch {
-            teardownLocked(sendQuit: false)
-            scheduleBackoffLocked(reason: "SSH 管道写入失败")
+            let reason = "SSH 管道写入失败"
+            teardownLocked(sendQuit: false, processError: .transport(reason))
+            scheduleBackoffLocked(reason: reason)
         }
     }
 
@@ -362,6 +420,8 @@ done
             var chunk = [UInt8](repeating: 0, count: 4096)
             var pending = Data()
             var inFrame = false
+            var discardLine = false
+            var frameBytes = 0
             var frameLines: [String] = []
 
             while true {
@@ -374,14 +434,27 @@ done
                 while let nlIndex = pending.firstIndex(of: 0x0A) {
                     let lineData = pending.subdata(in: pending.startIndex..<nlIndex)
                     pending.removeSubrange(pending.startIndex...nlIndex)
+                    if discardLine || lineData.count > 65_536 {
+                        discardLine = false
+                        inFrame = false
+                        frameLines.removeAll(keepingCapacity: true)
+                        continue
+                    }
                     let line = String(decoding: lineData, as: UTF8.self)
                         .trimmingCharacters(in: CharacterSet(charactersIn: "\r"))
 
-                    if line == MetricsParser.beginMarker {
+                    if line == MetricsParser.beginMarker || line == ProcessProbe.beginMarker {
                         inFrame = true
+                        frameBytes = lineData.count
                         frameLines.removeAll(keepingCapacity: true)
                         frameLines.append(line)
                     } else if inFrame {
+                        frameBytes += lineData.count + 1
+                        if frameBytes > 4_000_000 || frameLines.count >= 25_000 {
+                            inFrame = false
+                            frameLines.removeAll(keepingCapacity: true)
+                            continue
+                        }
                         frameLines.append(line)
                         if line == MetricsParser.endMarker {
                             inFrame = false
@@ -390,6 +463,12 @@ done
                             self?.handleFrame(completedLines, generation: generation)
                         }
                     }
+                }
+                if pending.count > 65_536 {
+                    discardLine = true
+                    pending.removeAll(keepingCapacity: true)
+                    inFrame = false
+                    frameLines.removeAll(keepingCapacity: true)
                 }
             }
         }
@@ -418,7 +497,10 @@ done
 
     private func handleFrame(_ lines: [String], generation: UInt64) {
         stateQueue.async { [weak self] in
-            guard let self, self.sessionGeneration == generation, !self.isStopped else { return }
+            guard let self, self.sessionGeneration == generation, !self.isStopped,
+                  let command = self.inFlightCommand else { return }
+            let isProcessFrame = lines.first == ProcessProbe.beginMarker
+            guard isProcessFrame == (command == .processes) else { return }
             let now = Date()
             let latencyMs: Int
             if let started = self.inFlightStartedAt {
@@ -427,18 +509,41 @@ done
                 latencyMs = 0
             }
             self.inFlightStartedAt = nil
+            self.inFlightCommand = nil
 
-            guard let snapshot = MetricsParser.parse(
+            if isProcessFrame {
+                self.finishProcessRequestLocked(ProcessProbe.parse(lines, collectedAt: now))
+                self.reconnectAttempts = 0
+                self.backoffUntil = .distantPast
+                if self.previousCPU == nil {
+                    self.sendCommandLocked(.initialize)
+                }
+                return
+            }
+
+            if let snapshot = MetricsParser.parse(
                 frameLines: lines,
                 previousCPU: self.previousCPU,
                 latencyMs: latencyMs,
                 collectedAt: now
-            ) else { return }
+            ) {
+                self.previousCPU = snapshot.cpu.rawJiffies
+                self.reconnectAttempts = 0
+                self.backoffUntil = .distantPast
+                self.onSnapshot?(self.config.id, snapshot)
+            }
 
-            self.previousCPU = snapshot.cpu.rawJiffies
-            self.reconnectAttempts = 0
-            self.backoffUntil = .distantPast
-            self.onSnapshot?(self.config.id, snapshot)
+            if self.processRequest != nil {
+                self.sendCommandLocked(.processes)
+            }
+        }
+    }
+
+    private func finishProcessRequestLocked(_ result: Result<ProcessSnapshot, Error>) {
+        guard let request = processRequest else { return }
+        processRequest = nil
+        for completion in request.completions {
+            completion(result)
         }
     }
 
@@ -453,9 +558,13 @@ done
         }
     }
 
-    private func teardownLocked(sendQuit: Bool) {
+    private func teardownLocked(sendQuit: Bool, processError: ProcessProbeError? = .connectionClosed) {
         sessionGeneration &+= 1
         inFlightStartedAt = nil
+        inFlightCommand = nil
+        if let processError {
+            finishProcessRequestLocked(.failure(processError))
+        }
 
         if let inPipe = stdinPipe {
             if sendQuit {
